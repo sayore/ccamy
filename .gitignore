@@ -1,0 +1,25 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Local CC:Tweaked runtime data & backups
+*.bak
+data/
+
+# Secrets & environment files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Logs, OS & editor files
+*.log
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.vscode/
+.idea/

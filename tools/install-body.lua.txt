@@ -1,0 +1,7 @@
+fs.makeDir('/automation/data')
+for path,content in pairs(files) do local fn,err=load(content,'@'..path) assert(fn,err) end
+for path,content in pairs(files) do
+ if fs.exists(path) then local backup=path..'.bak' if fs.exists(backup) then fs.delete(backup) end fs.copy(path,backup) end
+ local f=assert(fs.open(path,'w')) f.write(content) f.close()
+end
+print('Installed. Run automation/main or reboot.')
