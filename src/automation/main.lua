@@ -11,97 +11,261 @@ if monitorName then
 end
 local sides={'top','bottom','left','right','front','back'}
 local function item() local a=C.stock() local labels={} for i,s in ipairs(a) do labels[i]=s.count..' '..s.label end local i=U.menu('Select item',labels) if i then return a[i].key, a[i].label end end
-local function inv() return U.pick('Inventory',C.names('list')) end
-local function relay() local a=C.names('setOutput') table.insert(a,1,'@local') local n=U.pick('Redstone device',a) if not n then return end local s=U.pick('Side',sides) if s then return n,s end end
+local function relay()
+ local devices=C.names('setOutput')
+ table.insert(devices,1,'@local')
+ local name=U.pick('Redstone device',devices)
+ if not name then return end
+ local choices={table.unpack(sides)}
+ choices[#choices+1]='All sides'
+ local side=U.pick('Side',choices)
+ if side then return name,side end
+end
 local function output(n,m,s,v) if n=='@local' then return redstone[m](s,v) end return C.call(n,m,s,v) end
-local function pulse(n,s,t) output(n,'setOutput',s,true) local ok,e=pcall(sleep,t) output(n,'setOutput',s,false) if not ok then error(e) end end
+local function pulse(name,side,duration)
+ local targets=side=='All sides' and sides or {side}
+ local attempted={}
+ local ok,err=pcall(function()
+  for _,target in ipairs(targets) do
+   attempted[#attempted+1]=target
+   output(name,'setOutput',target,false)
+  end
+  sleep(0.1)
+  for _,target in ipairs(targets) do output(name,'setOutput',target,true) end
+  sleep(duration)
+ end)
+ local cleanupError
+ for _,target in ipairs(attempted) do
+  local cleared,reason=pcall(output,name,'setOutput',target,false)
+  if not cleared then cleanupError=cleanupError or reason end
+ end
+ if not ok then error(err,0) end
+ if cleanupError then error(cleanupError,0) end
+end
 local function number(s,min,max) local n=tonumber(U.ask(s)) if n and n>=min and n<=max and n%1==0 then return n end end
 local editRecipe=dofile('/automation/recipe_editor.lua')
+local actionEditor=dofile('/automation/action_editor.lua')
+local editAction
 local function recipe()
  local r=editRecipe(C,U,item,relay,number)
  if not r then return end
  recipes[#recipes+1]=r
  C.save('recipes',recipes)
- if U.pick('Recipe saved',{'Done','Enqueue'})=='Enqueue' then
-  queue[#queue+1]={kind='craft',recipe=r}
-  C.save('queue',queue)
- end
+ editAction({kind='craft',recipe=r})
+end
+local function selectRecipe()
+ local labels={}
+ for i,r in ipairs(recipes) do labels[i]=r.name end
+ return U.menu('Recipes',labels)
 end
 local function craft(r)
  local excluded={} local need={} local sources={}
+ local expected={} local required=0 local loaded=0
  for _,target in pairs(r.map) do
-  if not excluded[target.name] then
-   assert(next(C.list(target.name))==nil,'Crafter not empty: '..target.name)
-   excluded[target.name]=true
+  excluded[target.name]=true
+  expected[target.name]=expected[target.name] or {}
+ end
+ for i,v in ipairs(r.grid) do
+  if v~=0 then
+   local target=r.map[tostring(i)]
+   local key=r.palette[v]
+   assert(not expected[target.name][target.slot],'Recipe maps multiple ingredients to one slot')
+   expected[target.name][target.slot]=key
+   need[key]=(need[key] or 0)+1
+   required=required+1
   end
  end
- for _,v in ipairs(r.grid) do
-  if v~=0 then need[r.palette[v]]=(need[r.palette[v]] or 0)+1 end
+ for name,slots in pairs(expected) do
+  for slot,stack in pairs(C.list(name)) do
+   assert(slots[slot] and C.key(stack)==slots[slot] and stack.count==1,
+    'Crafter does not match recipe: '..name..' slot '..slot)
+   loaded=loaded+1
+  end
  end
- local stock={} for _,n in ipairs(C.names('list')) do if not excluded[n] then sources[#sources+1]=n for _,s in pairs(C.list(n)) do local k=C.key(s) stock[k]=(stock[k] or 0)+s.count end end end
- for key,count in pairs(need) do
-  if (stock[key] or 0)<count then return 'Craft skipped: missing '..C.itemLabel(key) end
+ if loaded==0 then
+  local stock={} for _,n in ipairs(C.names('list')) do if not excluded[n] then sources[#sources+1]=n for _,s in pairs(C.list(n)) do local k=C.key(s) stock[k]=(stock[k] or 0)+s.count end end end
+  for key,count in pairs(need) do
+   if (stock[key] or 0)<count then return 'Craft skipped: missing '..C.itemLabel(key) end
+  end
+  for i,v in ipairs(r.grid) do if v~=0 then local m=r.map[tostring(i)] assert(C.move(r.palette[v],sources,m.name,1,m.slot)==1,'Partial fill: inspect crafter') end end
+  for i,v in ipairs(r.grid) do if v~=0 then local m=r.map[tostring(i)] local s=C.list(m.name)[m.slot] assert(s and C.key(s)==r.palette[v] and s.count==1,'Verification failed') end end
+ else
+  assert(loaded==required,'Crafter contains an incomplete recipe')
  end
- for i,v in ipairs(r.grid) do if v~=0 then local m=r.map[tostring(i)] assert(C.move(r.palette[v],sources,m.name,1,m.slot)==1,'Partial fill: inspect crafter') end end
- for i,v in ipairs(r.grid) do if v~=0 then local m=r.map[tostring(i)] local s=C.list(m.name)[m.slot] assert(s and C.key(s)==r.palette[v] and s.count==1,'Verification failed') end end
- pulse(r.relay,r.side,r.ticks/20) return 'Pulse sent; output not verified'
+ pulse(r.relay,r.side,r.ticks/20)
+ sleep((r.waitTicks or 4)/20)
+ for name in pairs(excluded) do
+  assert(next(C.list(name))==nil,'Crafter still contains items after pulse: '..name)
+ end
+ return 'Crafter empty after pulse'
 end
 local function execute(a)
  if a.kind=='move' then return 'Moved '..C.distribute(a.item, a.sources, a.destinations or {a.dest}, a.count) elseif a.kind=='craft' then return craft(a.recipe) elseif a.kind=='pulse' then pulse(a.relay,a.side,a.ticks/20) return 'Pulse complete' elseif a.kind=='set' then output(a.relay,'setOutput',a.side,a.value) return 'Output set' elseif a.kind=='delay' then sleep(a.seconds) return 'Delay complete' end error('Unknown action')
 end
-local function add(a) local choice=U.pick('Action',{'Run now','Enqueue'}) if choice=='Run now' then U.msg(execute(a)) elseif choice=='Enqueue' then queue[#queue+1]=a C.save('queue',queue) end end
 local modes = {["1::1"]=true, ["1::n"]=true, ["n::1"]=true, ["n::m"]=true}
 
-local function selectInventories(title, available, multiple)
- local selected, marked, options = {}, {}, {}
- for i,name in ipairs(available) do options[i]=name end
- if #options==0 then return end
- if multiple then options[#options+1]="Done" end
- local cursor=1
- while true do
-  cursor=U.menu(title,options,marked,cursor)
-  if not cursor then return end
-  if multiple and cursor==#options then
-   if #selected>0 then break end
-  else
-   local name=options[cursor]
-   if marked[name] then
-    table.remove(selected,marked[name])
-    marked[name]=nil
-    for i,value in ipairs(selected) do marked[value]=i end
-   else
-    selected[#selected+1]=name
-    marked[name]=#selected
-   end
-   if not multiple then break end
-  end
- end
- for i=#available,1,-1 do
-  if marked[available[i]] then table.remove(available,i) end
- end
- return selected
+local function copy(value)
+ if type(value)~='table' then return value end
+ local result={}
+ for key,entry in pairs(value) do result[key]=copy(entry) end
+ return result
 end
 
-local function transfer(mode)
- local key, label = item()
- if not key then return end
- local available = C.names('list')
- local destinations = selectInventories("Destination (fill order)", available, mode == "1::n" or mode == "n::m")
- if not destinations or #destinations == 0 then return end
- if #available == 0 then U.msg("No source inventories left") return end
- local sources
- if mode == "n::1" then
-  sources = available
+editAction=function(original,index,recipeIndex)
+ local draft=copy(original)
+ local creating=not index and not recipeIndex
+ local fields={}
+ local automatic=false
+ local function field(label,value,choices)
+  fields[#fields+1]={label=label,value=value,choices=choices}
+ end
+ local function choice(label,apply) return {label=label,apply=apply} end
+ local function selectValue(label,target,key,values)
+  field(label,function() return tostring((target() or {})[key] or 'Select '..label) end,function()
+   if not target() then return {} end
+   local choices={}
+   for _,value in ipairs(values()) do
+    choices[#choices+1]=choice(value,function() target()[key]=value end)
+   end
+   return choices
+  end)
+ end
+ local function editNumber(label,target,key,min,max,default,unlimited)
+  field(label,function() return tostring((target() or {})[key] or default or 'Unlimited') end,function()
+   if not target() then return {} end
+   local choices={}
+   for _,delta in ipairs({-10,-1,1,10}) do
+    choices[#choices+1]=choice(string.format('%+d',delta),function()
+     local config=target()
+     config[key]=math.max(min,math.min(max,(config[key] or default or min)+delta))
+    end)
+   end
+   choices[#choices+1]=choice('Enter value',function()
+    local value=number(label,min,max)
+    if value then target()[key]=value end
+   end)
+   if unlimited then choices[#choices+1]=choice('Unlimited',function() target()[key]=nil end) end
+   return choices
+  end)
+ end
+ local function job() return draft end
+ local function recipeData() return draft.recipe end
+ local function relayFields(target,allowAll)
+  selectValue('Relay',target,'relay',function()
+   local devices=C.names('setOutput')
+   table.insert(devices,1,'@local')
+   return devices
+  end)
+  selectValue('Side',target,'side',function()
+   local choices={table.unpack(sides)}
+   if allowAll() then choices[#choices+1]='All sides' end
+   return choices
+  end)
+ end
+ if draft.kind=='craft' then
+  if not recipeIndex then
+   field('Recipe',function() return draft.recipe and draft.recipe.name or 'Select recipe' end,function()
+    local choices={}
+    for _,saved in ipairs(recipes) do
+     choices[#choices+1]=choice(saved.name,function() draft.recipe=copy(saved) end)
+    end
+    return choices
+   end)
+  end
+  relayFields(recipeData,function() return true end)
+  editNumber('Pulse ticks',recipeData,'ticks',1,200,4)
+  editNumber('Check wait ticks',recipeData,'waitTicks',1,200,4)
+ elseif draft.kind=='redstone' or draft.kind=='pulse' or draft.kind=='set' then
+  field('Mode',function() return draft.kind=='set' and (draft.value and 'On' or 'Off') or 'Pulse' end,function()
+   local choices={choice('Pulse',function() draft.kind='pulse' end)}
+   for _,label in ipairs({'On','Off'}) do
+    choices[#choices+1]=choice(label,function()
+     draft.kind,draft.value='set',label=='On'
+     if draft.side=='All sides' then draft.side=nil end
+    end)
+   end
+   return choices
+  end)
+  if draft.kind=='redstone' then draft.kind='pulse' end
+  draft.ticks=draft.ticks or 4
+  relayFields(job,function() return draft.kind=='pulse' end)
+  editNumber('Pulse ticks',job,'ticks',1,200,4)
+ elseif draft.kind=='delay' then
+  draft.seconds=draft.seconds or 1
+  editNumber('Seconds',job,'seconds',1,3600,1)
+ elseif draft.kind=='move' then
+  draft.destinations=draft.destinations or {draft.dest}
+  draft.sources=draft.sources or {}
+  local mode=draft.mode or (#draft.sources>1 and (#draft.destinations>1 and 'n::m' or 'n::1')
+   or (#draft.destinations>1 and '1::n' or '1::1'))
+  automatic=mode=='n::1' and not index
+  field('Item',function() return draft.label or (draft.item and C.itemLabel(draft.item)) or 'Select item' end,function()
+   local choices={}
+   for _,stack in ipairs(C.stock()) do
+    choices[#choices+1]=choice(stack.count..' '..stack.label,function() draft.item,draft.label=stack.key,stack.label end)
+   end
+   return choices
+  end)
+  local function inventories(label,key,other,multiple)
+   field(label,function()
+    if key=='sources' and automatic then return 'All other inventories' end
+    return #draft[key]>0 and table.concat(draft[key],', ') or 'Select inventories'
+   end,function()
+    local choices,selected,excluded={},{},{}
+    for i,name in ipairs(draft[key]) do selected[name]=i end
+    for _,name in ipairs(draft[other]) do excluded[name]=true end
+    if key=='sources' and mode=='n::1' then
+     choices[#choices+1]=choice('All other inventories',function() automatic=true end)
+    end
+    for _,name in ipairs(C.names('list')) do
+     if not excluded[name] or (key=='destinations' and automatic) then
+      local position=not (key=='sources' and automatic) and selected[name]
+      choices[#choices+1]=choice((position and position..'. ' or '')..name,function()
+       if key=='sources' and automatic then draft.sources={} automatic=false end
+       if position then table.remove(draft[key],position)
+       elseif multiple then table.insert(draft[key],name)
+       else draft[key]={name} end
+      end)
+     end
+    end
+    return choices
+   end)
+  end
+  inventories('Destination','destinations','sources',mode=='1::n' or mode=='n::m')
+  inventories('Source','sources','destinations',mode=='n::m' or mode=='n::1')
+  editNumber('Amount',job,'count',1,2147483647,nil,true)
  else
-  sources = selectInventories("Source", available, mode == "n::m")
+  U.msg('Unknown action')
+  return
  end
- if not sources then return end
- local limited = U.pick("Limit total to 64 items?", {"No", "Yes"})
- if limited then
-  add({kind="move", item=key, label=label, sources=sources, destinations=destinations, count=limited=="Yes" and 64 or nil})
- end
+ local title=index and ('Edit job '..index) or (recipeIndex and 'Edit recipe relay' or 'New action')
+ actionEditor(U,title,fields,function(command)
+  local config=draft.kind=='craft' and draft.recipe or draft
+  if draft.kind=='craft' and not draft.recipe then return 'Select a recipe' end
+  if (draft.kind=='craft' or draft.kind=='pulse' or draft.kind=='set') and (not config.relay or not config.side) then
+   return 'Select a relay and side'
+  end
+  if draft.kind=='move' then
+   if automatic then
+    draft.sources={}
+    local excluded={}
+    for _,name in ipairs(draft.destinations) do excluded[name]=true end
+    for _,name in ipairs(C.names('list')) do
+     if not excluded[name] then draft.sources[#draft.sources+1]=name end
+    end
+   end
+   if not draft.item or #draft.sources==0 or #draft.destinations==0 then return 'Select item, source and destination' end
+  end
+  if recipeIndex then
+   recipes[recipeIndex]=draft.recipe
+   C.save('recipes',recipes)
+  elseif command=='run' then U.msg(execute(draft))
+  else
+   queue[index or #queue+1]=draft
+   C.save('queue',queue)
+  end
+ end,creating)
 end
-local function red() local n,s=relay() if not n then return end local k=U.pick('Redstone',{'Pulse','On','Off'}) if k=='Pulse' then local t=number('Ticks',1,200) if t then add({kind='pulse',relay=n,side=s,ticks=t}) end elseif k then add({kind='set',relay=n,side=s,value=k=='On'}) end end
 local function removeJob(i)
  table.remove(queue,i)
  if i<state.position then state.position=state.position-1 end
@@ -113,7 +277,7 @@ local function jobs()
  for i,job in ipairs(queue) do
   labels[i]=(i==state.position and "> " or "  ")..i.." "..job.kind
  end
- local op=U.pick("Queue", {"Set next job","Save queue as","Load saved queue","Remove job"})
+ local op=U.pick("Queue", {"Edit job","Set next job","Save queue as","Load saved queue","Remove job"})
  if not op then return end
  if op=="Save queue as" then
   local name=U.ask("Queue name"):match("^%s*(.-)%s*$")
@@ -141,6 +305,7 @@ local function jobs()
  end
  local i=U.menu(op,labels)
  if not i then return end
+ if op=="Edit job" then editAction(queue[i],i) return end
  if op=="Set next job" then state.position=i return end
  removeJob(i)
 end
@@ -168,5 +333,6 @@ local function runQueue()
 end
 while true do local op=dashboard(queue,state) if not op or op=='Exit' then break end local ok,e=pcall(function()
  if op=='Remove marked job' then removeJob(state.position) return end
+ if op=='Edit marked job' then editAction(queue[state.position],state.position) return end
  if op=='Start queue' then runQueue() return end
- if modes[op] then transfer(op) elseif op=='Search' then local k=item() if k then local a={} for _,n in ipairs(C.names('list')) do local count=0 for _,s in pairs(C.list(n)) do if C.key(s)==k then count=count+s.count end end if count>0 then a[#a+1]=count..' '..n end end U.menu('Locations',a) end elseif op=='New recipe' then recipe() elseif op=='Craft recipe' then local a={} for i,r in ipairs(recipes) do a[i]=r.name end local i=U.menu('Recipes',a) if i then add({kind='craft',recipe=recipes[i]}) end elseif op=='Redstone / Create control' then red() elseif op=='Delay' then local n=number('Seconds',1,3600) if n then add({kind='delay',seconds=n}) end elseif op=='Action queue' then jobs() elseif op=='Peripherals' then U.menu('Peripherals',peripheral.getNames()) end end) if not ok then U.msg('ERROR: '..tostring(e)) end end
+ if modes[op] then editAction({kind='move',mode=op}) elseif op=='Search' then local k=item() if k then local a={} for _,n in ipairs(C.names('list')) do local count=0 for _,s in pairs(C.list(n)) do if C.key(s)==k then count=count+s.count end end if count>0 then a[#a+1]=count..' '..n end end U.menu('Locations',a) end elseif op=='New recipe' then recipe() elseif op=='Craft recipe' then editAction({kind='craft'}) elseif op=='Edit recipe relay' then local i=selectRecipe() if i then editAction({kind='craft',recipe=recipes[i]},nil,i) end elseif op=='Redstone / Create control' then editAction({kind='redstone'}) elseif op=='Delay' then editAction({kind='delay'}) elseif op=='Action queue' then jobs() elseif op=='Peripherals' then U.menu('Peripherals',peripheral.getNames()) end end) if not ok then U.msg('ERROR: '..tostring(e)) end end

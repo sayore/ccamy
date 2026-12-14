@@ -1,7 +1,8 @@
 local C=dofile('/automation/core.lua')
 local actions = {
   {"1::1", "1::1", "Move between two inventories."}, {"1::n", "1::n", "Fill destinations in order."}, {"n::1", "n::1", "Collect into one destination."}, {"n::m", "n::m", "Move between selected inventories."}, {"Search", "FIND", "Find inventories holding an item."},
-  {"New recipe", "NEW", "Record a crafting recipe."}, {"Craft recipe", "CRFT", "Queue a saved recipe."},
+  {"New recipe", "NEW", "Record a crafting recipe."}, {"Craft recipe", "CRFT", "Run or queue a saved recipe."},
+  {"Edit recipe relay", "RELY", "Change a saved recipe’s redstone output."},
   {"Redstone / Create control", "CTRL", "Set or pulse a redstone output."}, {"Delay", "WAIT", "Wait a number of seconds."},
   {"Start queue", "RUN", "Run from the marked job."}, {"Action queue", "JOBS", "Select or remove a job."}, {"Peripherals", "DEVS", "List connected devices."}, {"Exit", "EXIT", "Close the controller."},
 }
@@ -98,7 +99,7 @@ return function(queue, state)
     local choice = choices[selected]
     local focusedJob = queueFocus and queue[state.position]
     writeAt(1, h-1, focusedJob and describe(focusedJob) or (choice and choice[1] or "No matches"))
-    writeAt(1, h, focusedJob and "Del removes the marked job." or (choice and choice[3] or "Edit the search to see actions."))
+    writeAt(1, h, focusedJob and "Enter edits | Del removes" or (choice and choice[3] or "Edit the search to see actions."))
     local event, key, x, y = os.pullEvent()
     local tap = (event == "mouse_click" and key == 1 and not state.monitor)
       or (event == "monitor_touch" and key == state.monitor)
@@ -115,7 +116,10 @@ return function(queue, state)
           end
         elseif x >= 6 then
           local pos = math.max(1, state.position-rows+1) + y-3
-          if queue[pos] then state.position, queueFocus = pos, true end
+          if queue[pos] then
+            if queueFocus and pos==state.position then return "Edit marked job" end
+            state.position, queueFocus = pos, true
+          end
         end
       elseif y == 2 then
         -- Page the tapped pane. Wrap at the end for touch-only navigation.
@@ -126,7 +130,7 @@ return function(queue, state)
       queueFocus = false
       query, selected = query .. key:gsub("%c", ""), 1
     elseif event == "key" then
-      if key == keys.enter and queueFocus then return "Action queue" end
+      if key == keys.enter and queueFocus and queue[state.position] then return "Edit marked job" end
       if key == keys.delete and queue[state.position] then return "Remove marked job" end
       queueFocus = key == keys.left or key == keys.right
       if key == keys.left or key == keys.right then

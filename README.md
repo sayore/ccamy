@@ -15,7 +15,9 @@ Installation backs up replaced programs to adjacent `.bak` files. Existing recip
 - If a recipe lacks ingredients at the stock check, the queue skips that craft before loading the machine and tries it again on the next lap.
 - For a vanilla Minecraft crafter, choose **Vanilla-Crafter (3x3)** after the ingredient preview and select the inventory once. The editor maps the grid to slots 1–9 in row order; smaller grids use the top-left corner. Use **Felder einzeln zuordnen** for Create assemblies or custom inventories.
 - **New recipe** opens a 3×3 grid on first use. Tap a field to choose and place the first ingredient, then tap other fields to reuse it. **Zutat** changes the ingredient. **Weiter** previews quantities and guides you through connecting each occupied field to its physical crafter, counting rows from the top and columns from the left. With the keyboard use arrows and Enter to paint, `Z` to choose ingredients, `W` to continue, and `M` for more tools.
-- Choose **Zuordnung merken** to name and reuse the machine. On your next recipe, **Gespeicherte Maschine** restores its dimensions, slots, and pulse settings. **Mehr** contains the eraser, resizing, cell mapping, and importing ingredients from the machine (empty the crafters before running an imported recipe). Saved recipes and queued jobs retain their own setup snapshot.
+- Choose **Zuordnung merken** to name and reuse the machine. On your next recipe, **Gespeicherte Maschine** restores its dimensions, slots, and pulse settings. **Mehr** contains the eraser, resizing, cell mapping, and importing ingredients from the machine. Saved recipes and queued jobs retain their own setup snapshot.
+- **Craft recipe** fills empty target inventories or pulses a fully loaded recipe with exactly one matching item in each required slot. Extra, different, or missing items in a loaded recipe stop the job. After the pulse ends, CCamy waits four ticks by default (adjustable in the action editor) and checks that all target inventories are empty. If any still contain items, the queue stops at that craft job.
+- **Edit recipe relay** changes the device, side, and pulse duration for future jobs from a saved recipe. Requeue existing jobs to apply the change. Use **Redstone / Create control → Pulse** to test an output directly. Choose **All sides** to pulse all six outputs on the selected device. Pulse starts by setting the selected outputs low, then raises them briefly and sets them low again.
 
 ### Inventory Transfers
 
@@ -29,7 +31,7 @@ Installation backs up replaced programs to adjacent `.bak` files. Existing recip
 - The queue marker `>` shows the next job while idle and the current job while running. Use Left/Right in the dashboard or **Action queue → Set next job** to choose a starting position.
 - **Start queue** starts at the marker and repeats the entire queue, wrapping from the last job to the first. Press Enter on **Stop queue** while running to finish the current job and pause before the next; all jobs remain available for replay. Rebooting resets the marker to the first job.
 - Changes to the working queue are saved automatically. Use **Action queue → Save queue as** to keep a named copy, and **Load saved queue** to restore one (loading starts at the first job; changes to the working queue leave named copies intact until explicitly overwritten).
-- Fuzzy search matches any ordered sequence of letters from an action's full name (for example, `crc` finds **Craft recipe**). Use Up and Down to select a result, Backspace to edit the search, and Enter to open the selected action; the footer shows its full name. After configuring a job, choose **Enqueue** or **Run now** — the right pane previews queued jobs in execution order, and **Action queue** lets you select the next job or remove an entry.
+- Fuzzy search matches any ordered sequence of letters from an action's full name (for example, `crc` finds **Craft recipe**). Use Up and Down to select a result, Backspace to edit the search, and Enter to open the selected action; the footer shows its full name. The action editor shows fields on the left and values or choices on the right. Use Left/Right to switch panes and Up/Down, Page Up/Down or the mouse wheel to scroll. On touch monitors, tap a column header to page through its list. Choose **Enqueue** (F2) or **Run** (F3) for a new job — the right pane previews queued jobs in execution order, and **Action queue** lets you edit a job, set the next job, or remove an entry. With a queue row focused, Enter or a second tap opens its editor directly. Save (F2) replaces that job in place. Escape or Cancel discards the draft. A craft job has its own recipe snapshot, relay settings, and check delay.
 
 ### Touch & Keyboard Controls
 
@@ -44,6 +46,7 @@ Edit the controller modules in `src/automation/` and the boot entry in `src/star
 ```sh
 python3 tools/build.py
 lua tests/recipe_editor.lua
+lua tests/action_editor.lua
 ```
 
 The historical `install.lua` and standalone `router.lua` are separate entry points.
